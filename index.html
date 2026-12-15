@@ -365,8 +365,8 @@ function drawTo(c, dir) {
 function drawThumbs() {
   const dir = camera.position.clone().sub(controls.target).normalize();
   document.querySelectorAll('#plist canvas').forEach(cv => {
-    const r = thumb(cv.dataset.d, cv.dataset.c, dir), x = cv.getContext('2d');
-    x.clearRect(0, 0, 128, 128); x.drawImage(r, 0, 0);
+    const r = thumb(cv.dataset.d, cv.dataset.c, dir); if (!r) return;
+    const x = cv.getContext('2d'); x.clearRect(0, 0, 128, 128); x.drawImage(r, 0, 0);
   });
 }
 function thumb(dimStr, col, dir) {
@@ -431,7 +431,7 @@ const realSrc = {}, realIds = {};
 function thumbReal(key, dir) {
   let c = thumbCache[key];
   if (!c) {
-    const src = realSrc[key], o = new THREE.Group();
+    const src = realSrc[key]; if (!src) return null; const o = new THREE.Group();
     if (Array.isArray(src)) src.forEach(x => o.add(x.clone(true)));
     else { const cl = src.clone(true); cl.matrix.identity(); cl.matrixAutoUpdate = false; o.add(cl); }
     o.updateMatrixWorld(true);
@@ -449,7 +449,7 @@ function stepOf(o) {
 }
 function buildReal(model) {
   model.updateMatrixWorld(true);
-  groups.forEach(g => root.remove(g)); groups.length = 0;
+  groups.forEach(g => root.remove(g)); groups.length = 0; SEQ = null; $('plist').innerHTML = '';
   Object.keys(thumbCache).forEach(k => delete thumbCache[k]);
   Object.keys(realSrc).forEach(k => delete realSrc[k]); Object.keys(realIds).forEach(k => delete realIds[k]);
   const K = 20, items = [], steps = []; let nid = 0;
@@ -713,7 +713,7 @@ async function openSummary() {
   $('sInfo').textContent = T('total') + ': ' + total + ' ' + T('pcs') + ' · ' + list.length + ' ' + T('types');
   list.forEach(it => {
     const card = document.createElement('div'), cv = document.createElement('canvas'); card.className = 'scard'; cv.width = cv.height = 128;
-    const r = thumb(it.key, it.col, dir); cv.getContext('2d').drawImage(r, 0, 0);
+    const r = thumb(it.key, it.col, dir); if (r) cv.getContext('2d').drawImage(r, 0, 0);
     const c = thumbCache[it.key] || thumbCache[it.key + '|' + it.col], arr = c ? [c.size.x, c.size.y, c.size.z].sort((a, b) => b - a) : [0, 0, 0];
     const fn = fnOf(it), hex6 = ('000000' + (it.col >>> 0).toString(16)).slice(-6);
     const cname = (it.ccode !== null && it.ccode !== undefined && colorNames[it.ccode]) || hexNames[hex6] || ('#' + hex6);

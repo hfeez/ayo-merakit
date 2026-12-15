@@ -33,14 +33,32 @@
     if (memFiles[path] !== undefined) return Promise.resolve(new Response(memFiles[path], { status: 200 }));
     return idbGet(path).then(function (v) {
       if (v) return new Response(v, { status: 200 });
-      var base = (window.TEACHER_CONFIG && window.TEACHER_CONFIG.libBase) || '';
-      if (base) return origFetch(base + (path === 'ldconfig.ldr' ? 'LDConfig.ldr' : path));
+      var base = siteBase();
+      if (base && manifest && manifest[path]) {
+        // ambil dari situs ini, simpan di browser (cache) supaya berikutnya instan
+        return origFetch(base + (path === 'ldconfig.ldr' ? 'LDConfig.ldr' : path)).then(function (r) {
+          if (!r.ok) return r;
+          return r.arrayBuffer().then(function (buf) { idbPutMany([[path, buf]]).catch(function () {}); return new Response(buf, { status: 200 }); });
+        });
+      }
       return new Response('', { status: 404, statusText: 'Not Found' });
     });
   };
+  var manifest = null;
+  function siteBase() {
+    var b = (window.TEACHER_CONFIG && window.TEACHER_CONFIG.libBase) || ''; if (!b) return '';
+    b = new URL(b, location.href).href; return /\/$/.test(b) ? b : b + '/';
+  }
+  async function loadManifest() {
+    var base = siteBase(); if (!base) return false;
+    try {
+      var r = await origFetch(base + 'index.json'); if (!r.ok) return false;
+      var arr = await r.json(); manifest = {}; arr.forEach(function (k) { manifest[k] = 1; });
+      return arr.length > 0;
+    } catch (e) { return false; }
+  }
   function libOK() {
-    if (window.TEACHER_CONFIG && window.TEACHER_CONFIG.libBase) return Promise.resolve(true);
-    return idbGet('ldconfig.ldr').then(function (v) { return !!v; });
+    return idbGet('ldconfig.ldr').then(function (v) { return !!v || !!manifest; });
   }
   async function importZip(file) {
     if (busy) return; busy = true;
@@ -94,12 +112,40 @@
       loadText(await ioToLdr(blob));
     } catch (err) { status('Error: ' + (err.message || err), 'err'); }
   };
+  async function downloadLibZip() {
+    var cfg = window.TEACHER_CONFIG || {};
+    if (busy) return false; busy = true;
+    try {
+      libMsg('Downloading library…');
+      var r = await origFetch(cfg.libZip); if (!r.ok) throw new Error('HTTP ' + r.status + ' (' + cfg.libZip + ')');
+      var total = +r.headers.get('Content-Length') || 0, rd = r.body.getReader(), chunks = [], got = 0;
+      for (;;) {
+        var x = await rd.read(); if (x.done) break;
+        chunks.push(x.value); got += x.value.length;
+        libMsg('Downloading library… ' + (total ? Math.round(got / total * 100) + '%' : (got / 1048576).toFixed(0) + ' MB'));
+      }
+      busy = false; await importZip(new Blob(chunks));
+      return !!(await idbGet('ldconfig.ldr'));
+    } catch (err) { busy = false; libMsg('Error: ' + (err.message || err)); return false; }
+  }
   window.webInit = async function () {
-    $e('bDl').style.display = 'none';
+    var cfg = window.TEACHER_CONFIG || {};
     I.en.libNeed = 'The parts library (LDraw complete.zip) is required once. Download it from the link below, then import it here. It is stored in this browser.';
     I.id.libNeed = 'Library part (LDraw complete.zip) diperlukan satu kali. Unduh dari tautan di bawah, lalu impor di sini. Disimpan di browser ini.';
     var p = document.createElement('p'); p.innerHTML = '<a href="https://library.ldraw.org/library/updates/complete.zip" target="_blank" rel="noopener" style="color:var(--accent);font-weight:700">complete.zip (ldraw.org)</a>';
     p.style.textAlign = 'center'; $e('libNeed').parentNode.insertBefore(p, $e('bDl'));
-    setLib(await libOK()); applyLang();
+    await loadManifest();
+    var ok = await libOK();
+    if (!ok && cfg.libZip) {
+      // otomatis: unduh library dari situs ini sekali, simpan di browser
+      I.en.libNeed = 'Preparing the parts library. This happens only once on this device and may take a minute…';
+      I.id.libNeed = 'Menyiapkan library part. Ini hanya sekali di perangkat ini dan bisa memakan waktu sekitar satu menit…';
+      p.style.display = 'none'; $e('bDl').onclick = function () { downloadLibZip().then(function (g) { if (!g) p.style.display = ''; }); };
+      applyLang(); setLib(false);
+      downloadLibZip().then(function (g) { if (!g) p.style.display = ''; });
+      return;
+    }
+    $e('bDl').style.display = 'none';
+    setLib(ok); applyLang();
   };
 })();
